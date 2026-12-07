@@ -24,7 +24,8 @@ interface TerminalModule {
 interface AcodeCommand {
   name: string;
   description: string;
-  exec: () => void | Promise<void>;
+  bindKey?: string | { win?: string; mac?: string };
+  exec: (editor?: unknown, args?: unknown) => void | Promise<void>;
 }
 
 interface EditorManager {
@@ -57,6 +58,8 @@ let editorManager: EditorManager;
 let alert: AcodeAlert;
 let terminal: TerminalModule;
 
+const TMUX_COMMAND_NAME = 'tmux-open';
+
 class OpenCodeAlpinePlugin {
   baseUrl = '';
   private sideBtn: { show: () => void; hide: () => void } | null = null;
@@ -69,7 +72,19 @@ class OpenCodeAlpinePlugin {
     alert = acode.require('alert') as AcodeAlert;
     terminal = acode.require('terminal') as TerminalModule;
 
+    this.setupCommand();
     this.setupSideButton();
+  }
+
+  private setupCommand(): void {
+    const commands = editorManager.editor?.commands;
+    if (!commands) return;
+
+    commands.addCommand({
+      name: TMUX_COMMAND_NAME,
+      description: 'Tmux: Open terminal in current directory',
+      exec: () => this.openTmux(),
+    });
   }
 
   private getDirectory(filePath: string): string {
@@ -92,8 +107,39 @@ class OpenCodeAlpinePlugin {
     return root?.querySelector('header') as HTMLElement | null;
   }
 
+  private async openTmux(): Promise<void> {
+    let filePath = '';
+
+    const file = editorManager.activeFile as { path?: string; uri?: string; location?: string } | null;
+    if (file?.path) filePath = file.path;
+    else if (file?.uri) filePath = file.uri;
+    else if (file?.location) filePath = file.location;
+
+    if (!filePath && editorManager.editor) {
+      const editorView = editorManager.editor as { state?: { doc?: { toString?: () => string } } };
+      if (editorView.state?.doc?.toString) {
+        alert('Tmux Terminal', 'Terminal active but no file path. Using default directory.');
+        const term = await terminal.create({ name: 'Tmux' });
+        await terminal.write(term.id, "apk add  tmux\r\n");
+        await terminal.write(term.id, "tmux\r\n");
+        return;
+      }
+    }
+
+    if (!filePath) {
+      const term = await terminal.create({ name: 'Tmux' });
+      await terminal.write(term.id, "apk add tmux\r\n");
+      await terminal.write(term.id, "tmux\r\n");
+      return;
+    }
+
+    const dir = this.getDirectory(filePath);
+    const term = await terminal.create({ name: 'Tmux' });
+    await terminal.write(term.id, "cd " + dir + "\r\n");
+    await terminal.write(term.id, "tmux\r\n");
+  }
+
   private setupSideButton(): void {
-    const self = this;
     const SideButton = acode.require('sideButton') as (options: {
       text: string;
       icon: string;
@@ -102,42 +148,10 @@ class OpenCodeAlpinePlugin {
       textColor?: string;
     }) => { show: () => void; hide: () => void };
 
-    const runOpenCode = async () => {
-      let filePath = '';
-      
-      const file = editorManager.activeFile as { path?: string; uri?: string; location?: string } | null;
-      if (file?.path) filePath = file.path;
-      else if (file?.uri) filePath = file.uri;
-      else if (file?.location) filePath = file.location;
-      
-      if (!filePath && editorManager.editor) {
-        const editorView = editorManager.editor as { state?: { doc?: { toString?: () => string } } };
-        if (editorView.state?.doc?.toString) {
-          alert('Tmux Terminal', 'Terminal active but no file path. Using default directory.');
-          const term = await terminal.create({ name: 'Tmux' });
-          await terminal.write(term.id, "apk add  tmux\r\n");
-          await terminal.write(term.id, "tmux\r\n");
-          return;
-        }
-      }
-      
-      if (!filePath) {
-        const term = await terminal.create({ name: 'Tmux' });
-        await terminal.write(term.id, "apk add tmux\r\n");
-        await terminal.write(term.id, "tmux\r\n");  
-        return;
-      }
-      
-      const dir = self.getDirectory(filePath);
-      const term = await terminal.create({ name: 'Tmux' });
-      await terminal.write(term.id, "cd " + dir + "\r\n");
-      await terminal.write(term.id, "tmux\r\n");
-    };
-
     this.sideBtn = SideButton({
       text: 'Tmux',
       icon: 'tmux-icon',
-      onclick: runOpenCode,
+      onclick: () => this.openTmux(),
       backgroundColor: '#4CAF50',
       textColor: '#fff',
     });
@@ -147,6 +161,10 @@ class OpenCodeAlpinePlugin {
 
 
   async destroy(): Promise<void> {
+    const commands = editorManager?.editor?.commands;
+    if (commands) {
+      commands.removeCommand(TMUX_COMMAND_NAME);
+    }
     if (this.sideBtn) {
       this.sideBtn.hide();
       this.sideBtn = null;

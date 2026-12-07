@@ -8,3 +8,8 @@
 ## [1.0.1] - Terminal issues
 
 - Tmux to use alphine native command for installatio.  
+
+## [1.0.2] - Command palette
+
+- Added "Tmux: Open terminal in current directory" to Acode's command palette (Ctrl+Shift+P)
+- Shared the same launch logic between the side button and the palette command

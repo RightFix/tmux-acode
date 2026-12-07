@@ -3,7 +3,7 @@
   "id": "com.rightfix.acodetmux",
   "name": "Tmux",
   "main": "main.js",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "repository": "https://github.com/RightFix/tmux-acode.git",
   "icon": "icon.png",
   "license": "MIT",
