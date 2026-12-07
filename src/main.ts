@@ -28,6 +28,17 @@ interface AcodeCommand {
   exec: (editor?: unknown, args?: unknown) => void | Promise<void>;
 }
 
+interface CommandApi {
+  add: (cmd: AcodeCommand) => void;
+  remove: (name: string) => void;
+}
+
+interface CommandsModule {
+  addCommand?: (cmd: AcodeCommand) => void;
+  removeCommand?: (name: string) => void;
+  registry?: { add: (cmd: AcodeCommand) => void; remove: (name: string) => void };
+}
+
 interface EditorManager {
   isCodeMirror: boolean;
   activeFile?: { path?: string; filename?: string } | null;
@@ -49,6 +60,8 @@ interface EditorCommands {
 
 interface AcodeModule {
   require: (module: string) => unknown;
+  addCommand?: (cmd: AcodeCommand) => void;
+  removeCommand?: (name: string) => void;
   setPluginInit: (id: string, initFn: (baseUrl: string, $page: unknown, ctx: { cacheFileUrl: string; cacheFile: unknown }) => Promise<void>) => void;
   setPluginUnmount: (id: string, unmountFn: () => void) => void;
 }
@@ -58,11 +71,13 @@ let editorManager: EditorManager;
 let alert: AcodeAlert;
 let terminal: TerminalModule;
 
-const TMUX_COMMAND_NAME = 'tmux-open';
+const COMMAND_NAME = 'tmux-open';
+const COMMAND_DESCRIPTION = 'Tmux: Open terminal in current directory';
 
 class OpenCodeAlpinePlugin {
   baseUrl = '';
   private sideBtn: { show: () => void; hide: () => void } | null = null;
+  private commandApi: CommandApi | null = null;
 
   async init(): Promise<void> {
     const win = window as Window & { acode?: AcodeModule; editorManager?: EditorManager };
@@ -72,17 +87,58 @@ class OpenCodeAlpinePlugin {
     alert = acode.require('alert') as AcodeAlert;
     terminal = acode.require('terminal') as TerminalModule;
 
-    this.setupCommand();
+    this.registerCommands();
     this.setupSideButton();
   }
 
-  private setupCommand(): void {
-    const commands = editorManager.editor?.commands;
+  private getCommands(): CommandApi | null {
+    if (this.commandApi) return this.commandApi;
+
+    try {
+      const cmds = acode.require('commands') as CommandsModule | null | undefined;
+      if (cmds && typeof cmds.addCommand === 'function' && typeof cmds.removeCommand === 'function') {
+        this.commandApi = {
+          add: (cmd) => cmds.addCommand!(cmd),
+          remove: (name) => cmds.removeCommand!(name),
+        };
+        return this.commandApi;
+      }
+      if (cmds?.registry && typeof cmds.registry.add === 'function') {
+        this.commandApi = {
+          add: (cmd) => cmds.registry!.add(cmd),
+          remove: (name) => cmds.registry!.remove(name),
+        };
+        return this.commandApi;
+      }
+    } catch { /* fall through */ }
+
+    if (typeof acode.addCommand === 'function' && typeof acode.removeCommand === 'function') {
+      this.commandApi = {
+        add: (cmd) => acode.addCommand!(cmd),
+        remove: (name) => acode.removeCommand!(name),
+      };
+      return this.commandApi;
+    }
+
+    const legacy = editorManager?.editor?.commands;
+    if (legacy && typeof legacy.addCommand === 'function' && typeof legacy.removeCommand === 'function') {
+      this.commandApi = {
+        add: (cmd) => legacy.addCommand(cmd),
+        remove: (name) => legacy.removeCommand(name),
+      };
+      return this.commandApi;
+    }
+
+    return null;
+  }
+
+  private registerCommands(): void {
+    const commands = this.getCommands();
     if (!commands) return;
 
-    commands.addCommand({
-      name: TMUX_COMMAND_NAME,
-      description: 'Tmux: Open terminal in current directory',
+    commands.add({
+      name: COMMAND_NAME,
+      description: COMMAND_DESCRIPTION,
       exec: () => this.openTmux(),
     });
   }
@@ -161,10 +217,8 @@ class OpenCodeAlpinePlugin {
 
 
   async destroy(): Promise<void> {
-    const commands = editorManager?.editor?.commands;
-    if (commands) {
-      commands.removeCommand(TMUX_COMMAND_NAME);
-    }
+    this.commandApi?.remove(COMMAND_NAME);
+    this.commandApi = null;
     if (this.sideBtn) {
       this.sideBtn.hide();
       this.sideBtn = null;
